@@ -1,0 +1,1 @@
+# Placeholder for future chance/community chest deck implementation
