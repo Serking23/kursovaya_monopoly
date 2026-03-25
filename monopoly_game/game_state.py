@@ -35,3 +35,11 @@ pending_trade_offer = None
 
 # состояния связанные с банкротством
 creditor_index = None
+
+# состояния связанные с аукционом
+auction_active = False
+auction_cell = None
+auction_current_bid = 0
+auction_bidder = None
+auction_bots_order = []
+auction_bots_order_index = 0

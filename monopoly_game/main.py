@@ -113,6 +113,110 @@ def calculate_rent(cell, dice_value=0):
     return cell.rent
 
 
+def start_auction(cell):
+    gs.auction_cell = cell
+    gs.auction_current_bid = 0
+    gs.auction_bidder = None
+    gs.auction_active = True
+    
+    bot_names = [p.name for p in players if p.index != 0 and not p.eliminated and p.money > 0]
+    if not bot_names:
+        add_chat_message(f"Аукцион {cell.name} закончился - никто не участвовал",
+                         PLAYER_COLORS[gs.turn_index])
+        gs.auction_active = False
+        gs.step_phase = "action_delay"
+        gs.action_end_time = current_time + ACTION_DELAY
+        return
+    
+    random.shuffle(bot_names)
+    gs.auction_bots_order = bot_names
+    
+    process_auction_bots()
+
+
+def process_auction_bots():
+    cell = gs.auction_cell
+    max_bid = cell.price * 2
+    
+    while gs.auction_current_bid < max_bid:
+        highest_bid = gs.auction_current_bid
+        highest_bidder = gs.auction_bidder
+        
+        for bot_name in gs.auction_bots_order:
+            bot = None
+            for p in players:
+                if p.name == bot_name:
+                    bot = p
+                    break
+            
+            if bot and bot.money > gs.auction_current_bid:
+                bid_increase = random.randint(10, min(50, cell.price // 4))
+                new_bid = min(gs.auction_current_bid + bid_increase, bot.money, max_bid)
+                if new_bid > gs.auction_current_bid:
+                    gs.auction_current_bid = new_bid
+                    gs.auction_bidder = bot.index
+                    add_chat_message(f"{bot.name} повышает до {new_bid}₽ за {cell.name}",
+                                     PLAYER_COLORS[bot.index])
+        
+        if gs.auction_current_bid == highest_bid:
+            break
+    
+    if gs.auction_bidder is not None:
+        show_auction_dialog()
+    else:
+        add_chat_message(f"Аукцион {cell.name} закончился - никто не сделал ставку",
+                         BLACK)
+        gs.auction_active = False
+        gs.step_phase = "action_delay"
+        gs.action_end_time = 0
+
+
+def show_auction_dialog():
+    cell = gs.auction_cell
+    bidder_name = players[gs.auction_bidder].name if gs.auction_bidder is not None else "Нет"
+    current_bid = gs.auction_current_bid
+    
+    gs.buy_dialog = DialogWindow(
+        position=(300, 200),
+        manager=manager,
+        title=f"Аукцион: {cell.name}",
+        message=f"Текущая ставка: {current_bid}₽ (от {bidder_name})\nПовысить до 2x цены ({cell.price * 2}₽)?",
+        buttons=["Повысить", "Отказаться"]
+    )
+    gs.step_phase = "auction"
+
+
+def handle_auction_bid(action):
+    cell = gs.auction_cell
+    if action == "Повысить":
+        if players[0].money >= gs.auction_current_bid:
+            players[0].money -= gs.auction_current_bid
+            cell.owner = 0
+            gs.auction_active = False
+            add_chat_message(f"{players[0].name} выиграл аукцион {cell.name} за {gs.auction_current_bid}₽",
+                             PLAYER_COLORS[0])
+            gs.step_phase = "action_delay"
+            gs.action_end_time = 0
+        else:
+            add_chat_message(f"Недостаточно денег для повышения ставки!", PLAYER_COLORS[0])
+            return
+    else:
+        add_chat_message(f"{players[0].name} отказался от аукциона {cell.name}", PLAYER_COLORS[0])
+        winner = players[gs.auction_bidder] if gs.auction_bidder is not None else None
+        if winner:
+            winner.money -= gs.auction_current_bid
+            cell.owner = gs.auction_bidder
+            gs.auction_active = False
+            add_chat_message(f"{winner.name} выиграл аукцион {cell.name} за {gs.auction_current_bid}₽",
+                             PLAYER_COLORS[gs.auction_bidder])
+        gs.step_phase = "action_delay"
+        gs.action_end_time = 0
+    
+    if gs.buy_dialog:
+        gs.buy_dialog.kill()
+        gs.buy_dialog = None
+
+
 def get_player_properties(player_index):
     return [c for c in cells if c.owner == player_index]
 
@@ -460,7 +564,7 @@ while True:
             continue
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if ui_components.BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0:
+            if ui_components.BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active:
                 player_obj = players[gs.turn_index]
                 
                 if player_obj.in_jail:
@@ -486,7 +590,7 @@ while True:
                     gs.steps_remaining = gs.dice_value
                     gs.last_step_time = current_time
             
-            if ui_components.BUILD_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0:
+            if ui_components.BUILD_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active:
                 buildable = get_buildable_properties(gs.turn_index)
                 if buildable:
                     build_options = [f"{c.name} ({c.house_price}₽)" for c in buildable]
@@ -499,7 +603,7 @@ while True:
                     )
                     gs.step_phase = "build_dialog"
 
-            if ui_components.MORTGAGE_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0:
+            if ui_components.MORTGAGE_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active:
                 print(f"[MORTGAGE DEBUG] Button clicked! step_phase={gs.step_phase}, turn_index={gs.turn_index}")
                 player_props = get_player_properties(gs.turn_index)
                 print(f"[MORTGAGE DEBUG] player_props count: {len(player_props)}")
@@ -524,7 +628,7 @@ while True:
                         gs.step_phase = "mortgage_dialog"
                         print(f"[MORTGAGE DEBUG] Dialog created!")
 
-            if ui_components.SELL_HOUSE_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0:
+            if ui_components.SELL_HOUSE_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active:
                 sellable = get_sellable_properties(gs.turn_index)
                 if sellable:
                     sell_options = []
@@ -542,7 +646,7 @@ while True:
                         gs.step_phase = "sell_house_dialog"
 
             
-            if ui_components.TRADE_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0:
+            if ui_components.TRADE_BUTTON_RECT.collidepoint(mouse_pos) and gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active:
                 other_players = [p for p in players if not p.eliminated and p.index != gs.turn_index]
                 if other_players:
                     player_names = [p.name for p in other_players]
@@ -577,8 +681,18 @@ while True:
                                      PLAYER_COLORS[gs.turn_index])
                     gs.buy_dialog.kill()
                     gs.buy_dialog = None
-                    gs.step_phase = "action_delay"
-                    gs.action_end_time = current_time + ACTION_DELAY
+                    start_auction(cell)
+                elif event.ui_element == gs.buy_dialog.buttons.get("Аукцион"):
+                    add_chat_message(f"{players[gs.turn_index].name} выбрал аукцион для {cell.name}",
+                                     PLAYER_COLORS[gs.turn_index])
+                    gs.buy_dialog.kill()
+                    gs.buy_dialog = None
+                    start_auction(cell)
+                elif gs.step_phase == "auction" and gs.buy_dialog:
+                    if event.ui_element == gs.buy_dialog.buttons.get("Повысить"):
+                        handle_auction_bid("Повысить")
+                    elif event.ui_element == gs.buy_dialog.buttons.get("Отказаться"):
+                        handle_auction_bid("Отказаться")
                 else:
                     gs.buy_dialog.kill()
                     gs.buy_dialog = None
@@ -972,14 +1086,13 @@ while True:
                             manager=manager,
                             title="Покупка",
                             message=f"Купить {cell.name} за {cell.price}?",
-                            buttons=["Купить", "Пропустить"]
+                            buttons=["Купить", "Пропустить", "Аукцион"]
                         )
                         gs.step_phase = "dialog"
                     else:
                         add_chat_message(f"У вас недостаточно денег для покупки {cell.name}",
                                          PLAYER_COLORS[gs.turn_index])
-                        gs.step_phase = "action_delay"
-                        gs.action_end_time = current_time + ACTION_DELAY
+                        start_auction(cell)
                 else:
                     if players[gs.turn_index].money >= cell.price:
                         if random.random() > 0.3:
@@ -992,6 +1105,7 @@ while True:
                         else:
                             add_chat_message(f"{players[gs.turn_index].name} отказался от покупки {cell.name}",
                                              PLAYER_COLORS[gs.turn_index])
+                            start_auction(cell)
                             gs.step_phase = "action_delay"
                             gs.action_end_time = current_time + ACTION_DELAY
                     else:
@@ -1093,12 +1207,13 @@ while True:
                                 manager=manager,
                                 title="Покупка",
                                 message=f"Купить {cell.name} за {cell.price}?",
-                                buttons=["Купить", "Пропустить"]
+                                buttons=["Купить", "Пропустить", "Аукцион"]
                             )
                             gs.step_phase = "dialog"
                         else:
                             add_chat_message(f"У вас недостаточно денег для покупки {cell.name}",
                                             PLAYER_COLORS[gs.turn_index])
+                            start_auction(cell)
                     elif cell.owner != gs.turn_index:
                         if cell.mortgaged:
                             add_chat_message(f"{players[gs.turn_index].name} не платил аренду (заложено)",
@@ -1441,13 +1556,11 @@ while True:
     bot1_score_text = font_player_2.render(bot1_text, True, PLAYER_COLORS[1])
     bot2_score_text = font_player_3.render(bot2_text, True, PLAYER_COLORS[2])
     bot3_score_text = font_player_4.render(bot3_text, True, PLAYER_COLORS[3])
-    time_text = font_player_4.render(datetime.datetime.now().strftime("%H:%M:%S"), True, BLACK)
 
     screen.blit(player_score_text, (1100, 50))
     screen.blit(bot1_score_text, (1100, 150))
     screen.blit(bot2_score_text, (1100, 250))
     screen.blit(bot3_score_text, (1100, 350))
-    screen.blit(time_text, (1800, 10))
 
     if gs.dice_value > 0:
         dice_text = font_chat.render(f"Кубики: {gs.dice1} {gs.dice2}", True, BLACK)
@@ -1472,7 +1585,7 @@ while True:
     bot3_rect.bottomright = playground.kletki_coors_for_bot3[bot3.position]
     screen.blit(bot3.image, bot3_rect)
 
-    is_button_active = gs.step_phase == "waiting" and gs.turn_index == 0
+    is_button_active = gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active
     current_player = players[gs.turn_index] if gs.turn_index < len(players) else None
     if gs.turn_index == 0 and current_player and current_player.in_jail:
         button_text = "Тюрьма"
@@ -1480,17 +1593,17 @@ while True:
         button_text = "Бросить кубики"
     ui_components.draw_button(screen, is_button_active, button_text)
 
-    can_build = gs.step_phase == "waiting" and gs.turn_index == 0 and len(get_buildable_properties(gs.turn_index)) > 0
+    can_build = gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active and len(get_buildable_properties(gs.turn_index)) > 0
     ui_components.draw_build_button(screen, can_build, can_build)
     
-    can_trade = gs.step_phase == "waiting" and gs.turn_index == 0 and len([p for p in players if not p.eliminated and p.index != gs.turn_index]) > 0
+    can_trade = gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active and len([p for p in players if not p.eliminated and p.index != gs.turn_index]) > 0
     ui_components.draw_trade_button(screen, can_trade)
     
     player_props = get_player_properties(gs.turn_index) if gs.turn_index == 0 else []
-    can_mortgage = gs.step_phase == "waiting" and gs.turn_index == 0 and len(player_props) > 0
+    can_mortgage = gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active and len(player_props) > 0
     ui_components.draw_mortgage_button(screen, can_mortgage)
     
-    can_sell = gs.step_phase == "waiting" and gs.turn_index == 0 and len(get_sellable_properties(gs.turn_index)) > 0
+    can_sell = gs.step_phase == "waiting" and gs.turn_index == 0 and not gs.auction_active and len(get_sellable_properties(gs.turn_index)) > 0
     ui_components.draw_sell_house_button(screen, can_sell)
 
     vertical_cells = {11, 13, 14, 16, 18, 19, 31, 32, 34, 37, 39}
