@@ -9,7 +9,8 @@ from constants import (
     PLAYER_COLORS, STEP_DELAY, ACTION_DELAY, BOT_THINK_DELAY, NAMES,
     font_player_1, font_player_2, font_player_3, font_player_4, font_chat,
     STARTING_MONEY, PASSING_START_BONUS, JAIL_PAYMENT, JAIL_MAX_TURNS,
-    DOUBLES_LIMIT, MAX_HOUSES, VERTICAL_CELLS, HOUSE_SCALE, HOUSE_OFFSET
+    DOUBLES_LIMIT, MAX_HOUSES, VERTICAL_CELLS, HOUSE_SCALE, HOUSE_OFFSET,
+    DICE_DISPLAY_TIME
 )
 from cell import cells, COLOR_GROUPS, HOUSE_RENTS, PRICE_TEXT_COORDS
 from player import Player
@@ -118,6 +119,7 @@ def start_auction(cell):
     gs.auction_current_bid = 0
     gs.auction_bidder = None
     gs.auction_active = True
+    gs.auction_passed_bots = []
     
     bot_names = [p.name for p in players if p.index != 0 and not p.eliminated and p.money > 0]
     if not bot_names:
@@ -136,20 +138,51 @@ def start_auction(cell):
 
 def process_auction_bots():
     cell = gs.auction_cell
-    max_bid = cell.price * 2
+    max_bid_bot = cell.price * 3 // 2
+    max_bid_player = cell.price * 3
     
-    while gs.auction_current_bid < max_bid:
-        highest_bid = gs.auction_current_bid
-        highest_bidder = gs.auction_bidder
+    available_bots = [b for b in gs.auction_bots_order if b not in gs.auction_passed_bots]
+    bots_count = len(available_bots)
+    
+    if bots_count == 0:
+        winner = players[gs.auction_bidder] if gs.auction_bidder is not None else None
+        if winner:
+            winner.money -= gs.auction_current_bid
+            cell.owner = gs.auction_bidder
+            gs.auction_active = False
+            add_chat_message(f"{winner.name} выиграл аукцион {cell.name} за {gs.auction_current_bid}₽",
+                             PLAYER_COLORS[gs.auction_bidder])
+        else:
+            gs.auction_active = False
+            add_chat_message(f"Аукцион {cell.name} завершён без победителя", BLACK)
+        gs.step_phase = "action_delay"
+        gs.action_end_time = 0
+        return
+    
+    bots_in_round = min(3, bots_count)
+    
+    start_idx = 0
+    
+    for i in range(bots_in_round):
+        if i >= bots_count:
+            break
+        bot_name = available_bots[(start_idx + i) % bots_count]
         
-        for bot_name in gs.auction_bots_order:
-            bot = None
-            for p in players:
-                if p.name == bot_name:
-                    bot = p
-                    break
-            
-            if bot and bot.money > gs.auction_current_bid:
+        if bot_name in gs.auction_passed_bots:
+            continue
+        
+        bot = None
+        for p in players:
+            if p.name == bot_name:
+                bot = p
+                break
+        
+        if bot and bot.money > gs.auction_current_bid:
+            if gs.auction_current_bid >= max_bid_bot:
+                if bot_name not in gs.auction_passed_bots:
+                    gs.auction_passed_bots.append(bot_name)
+                    add_chat_message(f"{bot.name} пасс (достиг максимума)", PLAYER_COLORS[bot.index])
+            else:
                 bid_increase = random.randint(10, min(50, cell.price // 4))
                 new_bid = min(gs.auction_current_bid + bid_increase, bot.money, max_bid)
                 if new_bid > gs.auction_current_bid:
